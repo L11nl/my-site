@@ -187,6 +187,11 @@
           <i class="fa-solid fa-plus ml-2 text-emerald-300"></i> إضافة مخزون
         </button>
 
+        <button id="globalSearchBtn" title="بحث بكل المخزونات"
+          class="press-glow soft tab-pill px-4 py-2 rounded-2xl text-sm font-black text-slate-100">
+          <i class="fa-solid fa-magnifying-glass ml-2 text-amber-300"></i> بحث
+        </button>
+
         <button id="linksBtn" title="روابط"
           class="press-glow soft tab-pill px-4 py-2 rounded-2xl text-sm font-bold text-slate-100">
           <i class="fa-solid fa-link ml-2 text-sky-300"></i> روابط
@@ -727,6 +732,38 @@ login;password;authenticatorToken;appPassword;authenticatorUrl;messagesUrl"></te
     </div>
   </div>
 
+  <!-- بحث شامل بكل المخزونات (إضافة فقط — لا يغيّر أي بيانات محفوظة) -->
+  <div id="globalSearchModal" class="modal-backdrop">
+    <div class="glass-panel soft modal-panel w-full max-w-2xl rounded-3xl p-5 border border-slate-700/50 shadow-2xl">
+      <div class="flex justify-between items-center mb-3">
+        <div class="flex items-center gap-2">
+          <i class="fa-solid fa-magnifying-glass text-amber-300"></i>
+          <span class="font-extrabold text-white">بحث بكل المخزونات</span>
+        </div>
+        <button id="closeGlobalSearchBtn" class="press-glow soft tab-pill px-4 py-2 rounded-2xl text-sm font-bold">
+          إغلاق
+        </button>
+      </div>
+
+      <div class="flex gap-2">
+        <input id="globalSearchInput" type="text" autocomplete="off"
+          class="w-full bg-slate-950/25 text-sm text-white px-4 py-3 rounded-2xl border border-slate-700/60 focus:border-blue-500 focus:ring-2 focus:ring-blue-500/20 outline-none transition"
+          placeholder="اكتب الإيميل أو الباسورد (أو جزء منه)..." />
+        <button id="runGlobalSearchBtn"
+          class="press-glow soft bg-blue-600 hover:bg-blue-500 text-white font-extrabold px-5 py-3 rounded-2xl text-sm whitespace-nowrap">
+          <i class="fa-solid fa-magnifying-glass ml-2"></i> ابحث
+        </button>
+      </div>
+
+      <div class="text-xs text-slate-300 mt-3">
+        النتائج: <span id="globalSearchCount" class="font-bold text-slate-100">0</span>
+        <span class="text-slate-400">• البحث يشمل كل المخزونات، وما يغيّر أو يحذف أي شي.</span>
+      </div>
+
+      <div id="globalSearchResults" class="space-y-2 mt-3" style="max-height:52vh; overflow-y:auto;"></div>
+    </div>
+  </div>
+
   <script>
     (function () {
       'use strict';
@@ -844,6 +881,15 @@ login;password;authenticatorToken;appPassword;authenticatorUrl;messagesUrl"></te
       const saveItemBtn = document.getElementById('saveItemBtn');
       const copyLineFromEditBtn = document.getElementById('copyLineFromEditBtn');
       const deleteItemBtn = document.getElementById('deleteItemBtn');
+
+      // Global search (بحث بكل المخزونات)
+      const globalSearchBtn = document.getElementById('globalSearchBtn');
+      const globalSearchModal = document.getElementById('globalSearchModal');
+      const closeGlobalSearchBtn = document.getElementById('closeGlobalSearchBtn');
+      const globalSearchInput = document.getElementById('globalSearchInput');
+      const runGlobalSearchBtn = document.getElementById('runGlobalSearchBtn');
+      const globalSearchCount = document.getElementById('globalSearchCount');
+      const globalSearchResults = document.getElementById('globalSearchResults');
 
       // =========================
       // Helpers
@@ -2035,6 +2081,161 @@ login;password;authenticatorToken;appPassword;authenticatorUrl;messagesUrl"></te
       saveItemBtn.addEventListener('click', saveEditItem);
       deleteItemBtn.addEventListener('click', deleteEditItem);
       copyLineFromEditBtn.addEventListener('click', copyLineFromEdit);
+
+      // =========================
+      // بحث شامل بكل المخزونات (إضافة فقط — قراءة فقط، لا يغيّر البيانات)
+      // =========================
+      function globalSearchEscape(s){
+        return String(s == null ? '' : s)
+          .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+      }
+
+      function globalSearchMatches(acc, term){
+        const fields = [
+          ['login', 'الإيميل'],
+          ['password', 'الباسورد'],
+          ['authenticatorToken', 'التوكن'],
+          ['appPassword', 'App Password'],
+        ];
+        const hits = [];
+        for (const [key, label] of fields){
+          const v = String((acc && acc[key]) || '');
+          if (v && v.toLowerCase().includes(term)) hits.push(label);
+        }
+        return hits;
+      }
+
+      function runGlobalSearch(){
+        if (!globalSearchResults || !globalSearchInput) return;
+        const term = String(globalSearchInput.value || '').trim().toLowerCase();
+
+        if (!term){
+          globalSearchCount.textContent = '0';
+          globalSearchResults.innerHTML = '<div class="text-center text-slate-300 text-sm py-6">اكتب الإيميل أو الباسورد اللي تدور عليه، وراح أبحث بكل المخزونات.</div>';
+          return;
+        }
+
+        const matches = [];
+        for (const meta of inventoriesMeta){
+          const bucket = store[meta.id];
+          if (!bucket) continue;
+          const inv = Array.isArray(bucket.inventory) ? bucket.inventory : [];
+          for (let i = 0; i < inv.length; i++){
+            const hits = globalSearchMatches(inv[i], term);
+            if (hits.length) matches.push({ invId: meta.id, invName: meta.name, index: i, acc: inv[i], hits, current: false });
+          }
+          if (bucket.currentAccount){
+            const hits = globalSearchMatches(bucket.currentAccount, term);
+            if (hits.length) matches.push({ invId: meta.id, invName: meta.name, index: -1, acc: bucket.currentAccount, hits, current: true });
+          }
+        }
+
+        globalSearchCount.textContent = String(matches.length);
+
+        if (!matches.length){
+          globalSearchResults.innerHTML = '<div class="text-center text-slate-300 text-sm py-6">ماكو نتائج بكل المخزونات لهذا البحث.</div>';
+          return;
+        }
+
+        const MAX_SHOW = 200;
+        const shown = matches.slice(0, MAX_SHOW);
+        const reveal = !!appSettings.revealSecrets;
+
+        const rows = shown.map(m => {
+          const acc = m.acc || {};
+          const passShown = reveal ? String(acc.password || '---') : maskSecret(acc.password);
+          const where = m.current ? 'الحساب الحالي (مسحوب)' : ('#' + (m.index + 1));
+          return `
+            <div class="bg-slate-950/25 border border-slate-700/40 rounded-2xl p-3">
+              <div class="flex flex-col gap-2">
+                <div class="min-w-0">
+                  <div class="text-[11px] text-slate-400">
+                    المخزون: <span class="text-amber-300 font-bold">${globalSearchEscape(m.invName)}</span>
+                    • ${where}
+                    • تطابق بـ: ${globalSearchEscape(m.hits.join(' + '))}
+                  </div>
+                  <div class="font-mono text-sky-300 break-all">${globalSearchEscape(acc.login || '---')}</div>
+                  <div class="font-mono text-rose-300 break-all text-sm">${globalSearchEscape(passShown)}</div>
+                </div>
+                <div class="flex gap-2 flex-wrap">
+                  <button data-gs-act="copyLogin" data-gs-inv="${globalSearchEscape(m.invId)}" data-gs-idx="${m.index}"
+                    class="press-glow soft bg-slate-800/55 hover:bg-slate-700/60 border border-slate-700/60 text-white font-bold px-3 py-2 rounded-2xl text-xs">
+                    نسخ الإيميل
+                  </button>
+                  <button data-gs-act="copyPass" data-gs-inv="${globalSearchEscape(m.invId)}" data-gs-idx="${m.index}"
+                    class="press-glow soft bg-slate-800/55 hover:bg-slate-700/60 border border-slate-700/60 text-white font-bold px-3 py-2 rounded-2xl text-xs">
+                    نسخ الباسورد
+                  </button>
+                  <button data-gs-act="copyLine" data-gs-inv="${globalSearchEscape(m.invId)}" data-gs-idx="${m.index}"
+                    class="press-glow soft bg-indigo-700/20 hover:bg-indigo-700/28 border border-indigo-700/30 text-indigo-100 font-bold px-3 py-2 rounded-2xl text-xs">
+                    نسخ السطر كامل
+                  </button>
+                  <button data-gs-act="openInv" data-gs-inv="${globalSearchEscape(m.invId)}" data-gs-idx="${m.index}"
+                    class="press-glow soft bg-emerald-700/20 hover:bg-emerald-700/28 border border-emerald-700/30 text-emerald-300 font-bold px-3 py-2 rounded-2xl text-xs">
+                    فتح هذا المخزون
+                  </button>
+                </div>
+              </div>
+            </div>
+          `;
+        }).join('');
+
+        globalSearchResults.innerHTML = rows + (matches.length > MAX_SHOW
+          ? `<div class="text-center text-slate-400 text-xs py-3">معروض أول ${MAX_SHOW} نتيجة من ${matches.length} — ضيّق البحث حتى تقل النتائج.</div>`
+          : '');
+      }
+
+      function openGlobalSearch(){
+        openModal(globalSearchModal);
+        runGlobalSearch();
+        setTimeout(() => { try { globalSearchInput.focus(); } catch(_){} }, 50);
+      }
+
+      function closeGlobalSearch(){
+        closeModal(globalSearchModal);
+      }
+
+      if (globalSearchBtn) globalSearchBtn.addEventListener('click', () => { flash(globalSearchBtn); openGlobalSearch(); });
+      if (closeGlobalSearchBtn) closeGlobalSearchBtn.addEventListener('click', closeGlobalSearch);
+      if (globalSearchModal) globalSearchModal.addEventListener('click', (e) => { if (e.target === globalSearchModal) closeGlobalSearch(); });
+      if (runGlobalSearchBtn) runGlobalSearchBtn.addEventListener('click', runGlobalSearch);
+      if (globalSearchInput){
+        globalSearchInput.addEventListener('input', runGlobalSearch);
+        globalSearchInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') runGlobalSearch(); });
+      }
+      if (globalSearchResults) globalSearchResults.addEventListener('click', async (e) => {
+        const btn = e.target.closest ? e.target.closest('[data-gs-act]') : null;
+        if (!btn) return;
+        const act = btn.getAttribute('data-gs-act');
+        const invId = btn.getAttribute('data-gs-inv');
+        const idx = parseInt(btn.getAttribute('data-gs-idx'), 10);
+        const bucket = store[invId];
+        if (!bucket) return;
+        const acc = idx === -1 ? bucket.currentAccount : (Array.isArray(bucket.inventory) ? bucket.inventory[idx] : null);
+        if (!acc) { showToast('هذا العنصر ما عاد موجود.', 'error'); runGlobalSearch(); return; }
+
+        if (act === 'copyLogin'){
+          return copyWithFallback(String(acc.login || ''), 'تم نسخ الايميل');
+        }
+        if (act === 'openInv'){
+          setActiveInventory(invId);
+          closeGlobalSearch();
+          showToast('فتحنا المخزون: ' + (inventoriesMeta.find(x => x.id === invId)?.name || ''), 'success');
+          return;
+        }
+        // نسخ الأسرار يخضع لنفس إعداد الموقع
+        if (!appSettings.allowSecretCopy){
+          showToast('نسخ الأسرار مطفي من الإعدادات.', 'error');
+          return;
+        }
+        if (act === 'copyPass'){
+          return copyWithFallback(String(acc.password || ''), 'تم نسخ كلمة المرور');
+        }
+        if (act === 'copyLine'){
+          return copyWithFallback(lineFromAcc(acc), 'تم نسخ السطر كامل');
+        }
+      });
 
       // =========================
       // Init
